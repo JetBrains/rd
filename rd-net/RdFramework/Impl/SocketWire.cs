@@ -2,6 +2,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Timers;
 using JetBrains.Annotations;
 using JetBrains.Collections.Viewable;
@@ -10,10 +11,6 @@ using JetBrains.Lifetimes;
 using JetBrains.Serialization;
 using JetBrains.Threading;
 using Timer = System.Timers.Timer;
-
-#if NET10_0_OR_GREATER
-using System.Threading.Tasks;
-#endif
 
 namespace JetBrains.Rd.Impl
 {
@@ -671,116 +668,73 @@ namespace JetBrains.Rd.Impl
         Port = ((IPEndPoint) serverSocket.LocalEndPoint!).Port;
         Log.Verbose("{0} : started, port: {1}", Id, Port);
 
-        var joiner = StartSocketListenerFlow(lifetime, serverSocket);
-
-        AddTerminationActions(joiner);
+        var listener = Task.Run(() => StartSocketListenerFlow(lifetime, serverSocket), lifetime);
+        AddTerminationActions(listener.Wait);
       }
 
-      private Func<int, bool> StartSocketListenerFlow(Lifetime lifetime, Socket serverSocket)
+      private async Task StartSocketListenerFlow(Lifetime lifetime, Socket serverSocket)
       {
-        bool HandleAccept(Socket s) // returns true if we need to continue the listening loop
+        try
         {
-          lock (Lock)
+          while (lifetime.IsAlive)
           {
-            if (!lifetime.IsAlive)
+            try
             {
-              Log.Verbose("{0} : connected, but lifetime is already canceled, closing socket", Id);
-              CloseSocket(s);
-              return false;
+              Log.Verbose($"{Id} : accepting async, port: {Port}");
+              // ReSharper disable once MethodSupportsCancellation : overload with ct isn't supported on net472
+              var s = await serverSocket.AcceptAsync();
+              lock (Lock)
+              {
+                if (!lifetime.IsAlive)
+                {
+                  Log.Verbose("{0} : connected, but lifetime is already canceled, closing socket", Id);
+                  CloseSocket(s);
+                  return;
+                }
+
+                Log.Verbose("{0} : accepted", Id);
+                if (!AcceptHandshake(s))
+                  continue;
+                Socket = s;
+                Log.Verbose("{0} : connected", Id);
+              }
+
+              SocketProvider.Value = s;
             }
-
-            Log.Verbose("{0} : accepted", Id);
-            if (!AcceptHandshake(s))
-              return true;
-            Socket = s;
-            Log.Verbose("{0} : connected", Id);
-          }
-
-          SocketProvider.Value = s;
-          return true;
-        }
-
-        void HandleException(Exception ex)
-        {
-          switch (ex)
-          {
-            case SocketException e:
+            catch (SocketException e)
+            {
               var errcode = e.SocketErrorCode;
               if (errcode == SocketError.TimedOut || errcode == SocketError.WouldBlock)
+              {
                 //expected, Linux
-                break;
+                continue;
+              }
 
               Log.Verbose("{0}: SocketException with message {1}", Id, e.Message);
-              break;
-
-            case ObjectDisposedException e:
+            }
+            catch (ObjectDisposedException e)
+            {
               Log.Verbose("{0}: ObjectDisposedException with message {1}", Id, e.Message);
-              break;
+            }
+            catch (Exception e)
+            {
+              if (e.IsOperationCanceled())
+              {
+                Log.Verbose($"{Id}: socket accept cancelled");
+                continue;
+              }
 
-            case var _ when ex.IsOperationCanceled():
-              Log.Verbose($"{Id}: socket accept cancelled");
-              break;
-
-            default:
-              Log.Error(ex, Id);
-              break;
+              Log.Error(e, Id);
+            }
           }
         }
-
-#if NET10_0_OR_GREATER
-        var task = Task.Run(async () =>
+        catch (Exception e)
         {
-          try
-          {
-            while (lifetime.IsAlive)
-            {
-              try
-              {
-                Log.Verbose($"{Id} : accepting async, port: {Port}");
-                var s = await serverSocket.AcceptAsync(lifetime);
-                if (!HandleAccept(s)) break;
-              }
-              catch (Exception e)
-              {
-                HandleException(e);
-              }
-            }
-          }
-          catch (Exception e)
-          {
-            if (!e.IsOperationCanceled())
-              Log.Error(e);
-          }
+          if (!e.IsOperationCanceled())
+            Log.Error(e);
+        }
 
-          Log.Verbose("{0}: terminated.", Id);
-        }, lifetime);
-        return task.Wait;
-#else
-        var thread = new Thread(() =>
-        {
-          Log.Catch(() =>
-          {
-            while (lifetime.IsAlive)
-            {
-              try
-              {
-                Log.Verbose("{0} : accepting, port: {1}", Id, Port);
-                var s = serverSocket.Accept();
-                if (!HandleAccept(s)) break;
-              }
-              catch (Exception e)
-              {
-                HandleException(e);
-              }
-            }
-          });
-
-          Log.Verbose("{0}: terminated.", Id);
-        }) { Name = Id + "-Receiver", IsBackground = true };
-
-        thread.Start();
-        return thread.Join;
-#endif
+        Log.Verbose("{0}: terminated.", Id);
       }
     }
 
