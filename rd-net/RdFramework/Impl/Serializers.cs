@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Threading.Tasks;
 using JetBrains.Core;
@@ -238,7 +237,7 @@ namespace JetBrains.Rd.Impl
 
     public T? Read<T>(SerializationCtx ctx, UnsafeReader reader, CtxReadDelegate<T>? unknownInstanceReader = null)
     {
-      bool TryGetReader(RdId rdId, [MaybeNullWhen(false)] out CtxReadDelegate<object?> readDelegate)
+      bool TryGetReader(RdId rdId, out CtxReadDelegate<object?> readDelegate)
       {
         lock (myLock)
           return myReaders.TryGetValue(rdId, out readDelegate);

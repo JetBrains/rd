@@ -1,8 +1,8 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
 using JetBrains.Annotations;
+using JetBrains.Collections;
 using JetBrains.Collections.Synchronized;
 using JetBrains.Collections.Viewable;
 using JetBrains.Diagnostics;
@@ -10,9 +10,6 @@ using JetBrains.Lifetimes;
 using JetBrains.Rd.Base;
 using JetBrains.Rd.Util;
 using JetBrains.Serialization;
-#if !NET10_0_OR_GREATER
-using JetBrains.Collections;
-#endif
 
 // ReSharper disable InconsistentNaming
 
@@ -371,12 +368,7 @@ dispatchHelper.Dispatch(() =>
     }
 
 
-    public bool TryGetValue(
-      K key,
-#if NET10_0_OR_GREATER
-      [MaybeNullWhen(false)]
-#endif
-      out V value)
+    public bool TryGetValue(K key, out V value)
     {
       return myMap.TryGetValue(key, out value);
     }

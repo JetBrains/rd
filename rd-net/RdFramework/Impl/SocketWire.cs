@@ -114,7 +114,7 @@ namespace JetBrains.Rd.Impl
       private Timer StartHeartbeat()
       {
         var timer = new Timer(HeartBeatInterval.TotalMilliseconds) { AutoReset = false };
-        void OnTimedEvent(object? sender, ElapsedEventArgs e)
+        void OnTimedEvent(object sender, ElapsedEventArgs e)
         {
           Ping();
           timer.Start();
@@ -665,7 +665,7 @@ namespace JetBrains.Rd.Impl
       private void StartServerSocket(Lifetime lifetime, Socket serverSocket)
       {
         if (serverSocket == null) throw new ArgumentNullException(nameof(serverSocket));
-        Port = ((IPEndPoint) serverSocket.LocalEndPoint!).Port;
+        Port = ((IPEndPoint) serverSocket.LocalEndPoint).Port;
         Log.Verbose("{0} : started, port: {1}", Id, Port);
 
         var listener = Task.Run(() => StartSocketListenerFlow(lifetime, serverSocket), lifetime);
@@ -783,7 +783,7 @@ namespace JetBrains.Rd.Impl
           ourStaticLog.Verbose("closing server socket");
           Base.CloseSocket(serverSocket);
         });
-        LocalPort = ((IPEndPoint) serverSocket.LocalEndPoint!).Port;
+        LocalPort = ((IPEndPoint) serverSocket.LocalEndPoint).Port;
 
         void Rec()
         {
