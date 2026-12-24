@@ -1,10 +1,10 @@
-
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
+using System.Threading.Tasks;
 using JetBrains.Collections.Viewable;
 using JetBrains.Core;
 using JetBrains.Diagnostics;
@@ -218,6 +218,30 @@ namespace Test.RdFramework
         p.SetValue(2);
         Thread.Sleep(50);
       });
+    }
+
+
+    [Test(Description = "RIDER-146401")]
+    public void TestServerTerminationDuringAccept()
+    {
+      // Termination only logs a failure to join the receiver thread. With a long join timeout, termination can finish
+      // in time only if that thread has really left Accept().
+      WithLongTimeout(TestLifetime);
+
+      // Not nested into TestLifetime: if termination hangs, TearDown must not hang as well.
+      var serverDefinition = new LifetimeDefinition();
+      var server = new SocketWire.Server(serverDefinition.Lifetime, SynchronousScheduler.Instance, optId: "TestServer");
+      var port = server.Port;
+
+      Thread.Sleep(TimeSpan.FromSeconds(1)); // let the receiver thread block in Accept()
+
+      var termination = Task.Run(() => serverDefinition.Terminate());
+      Assert.IsTrue(
+        termination.Wait(TimeSpan.FromSeconds(10)),
+        "Server termination is blocked: the listening socket was not closed, or the receiver thread is still in Accept()");
+
+      // The port can be bound again only if the listening socket is really closed.
+      using var listener = SocketWire.Server.CreateServerSocket(new IPEndPoint(IPAddress.Loopback, port));
     }
 
 

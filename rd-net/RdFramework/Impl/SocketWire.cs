@@ -11,6 +11,10 @@ using JetBrains.Serialization;
 using JetBrains.Threading;
 using Timer = System.Timers.Timer;
 
+#if NET10_0_OR_GREATER
+using System.Threading.Tasks;
+#endif
+
 namespace JetBrains.Rd.Impl
 {
   public static class SocketWire
@@ -113,7 +117,7 @@ namespace JetBrains.Rd.Impl
       private Timer StartHeartbeat()
       {
         var timer = new Timer(HeartBeatInterval.TotalMilliseconds) { AutoReset = false };
-        void OnTimedEvent(object sender, ElapsedEventArgs e)
+        void OnTimedEvent(object? sender, ElapsedEventArgs e)
         {
           Ping();
           timer.Start();
@@ -483,7 +487,7 @@ namespace JetBrains.Rd.Impl
 
 
       //can't take socket from mySocketProvider: it could be not set yet
-      protected void AddTerminationActions(Thread receiverThread)
+      protected void AddTerminationActions(Func<int, bool> receivingFlowJoiner)
       {
         // ReSharper disable once ImpureMethodCallOnReadonlyValueField
         myLifetime.OnTermination(() =>
@@ -501,8 +505,15 @@ namespace JetBrains.Rd.Impl
             }
 
             Log.Verbose("{0}: waiting for receiver thread", Id);
-            if (!receiverThread.Join(TimeoutMs + 100))
-              Log.Verbose("{0}: unable to join receiver thread", Id);
+            try
+            {
+              if (!receivingFlowJoiner(TimeoutMs + 100))
+                Log.Verbose("{0}: unable to join receiver thread", Id);
+            }
+            catch (Exception e) when (e.IsOperationCanceled())
+            {
+              Log.Verbose($"{Id}: the receiving task has been cancelled.");
+            }
 
             Log.Verbose("{0}: termination finished", Id);
           }
@@ -607,7 +618,7 @@ namespace JetBrains.Rd.Impl
 
         thread.Start();
 
-        AddTerminationActions(thread);
+        AddTerminationActions(thread.Join);
       }
     }
 
@@ -657,9 +668,94 @@ namespace JetBrains.Rd.Impl
       private void StartServerSocket(Lifetime lifetime, Socket serverSocket)
       {
         if (serverSocket == null) throw new ArgumentNullException(nameof(serverSocket));
-        Port = ((IPEndPoint) serverSocket.LocalEndPoint).Port;
+        Port = ((IPEndPoint) serverSocket.LocalEndPoint!).Port;
         Log.Verbose("{0} : started, port: {1}", Id, Port);
 
+        var joiner = StartSocketListenerFlow(lifetime, serverSocket);
+
+        AddTerminationActions(joiner);
+      }
+
+      private Func<int, bool> StartSocketListenerFlow(Lifetime lifetime, Socket serverSocket)
+      {
+        bool HandleAccept(Socket s) // returns true if we need to continue the listening loop
+        {
+          lock (Lock)
+          {
+            if (!lifetime.IsAlive)
+            {
+              Log.Verbose("{0} : connected, but lifetime is already canceled, closing socket", Id);
+              CloseSocket(s);
+              return false;
+            }
+
+            Log.Verbose("{0} : accepted", Id);
+            if (!AcceptHandshake(s))
+              return true;
+            Socket = s;
+            Log.Verbose("{0} : connected", Id);
+          }
+
+          SocketProvider.Value = s;
+          return true;
+        }
+
+        void HandleException(Exception ex)
+        {
+          switch (ex)
+          {
+            case SocketException e:
+              var errcode = e.SocketErrorCode;
+              if (errcode == SocketError.TimedOut || errcode == SocketError.WouldBlock)
+                //expected, Linux
+                break;
+
+              Log.Verbose("{0}: SocketException with message {1}", Id, e.Message);
+              break;
+
+            case ObjectDisposedException e:
+              Log.Verbose("{0}: ObjectDisposedException with message {1}", Id, e.Message);
+              break;
+
+            case var _ when ex.IsOperationCanceled():
+              Log.Verbose($"{Id}: socket accept cancelled");
+              break;
+
+            default:
+              Log.Error(ex, Id);
+              break;
+          }
+        }
+
+#if NET10_0_OR_GREATER
+        var task = Task.Run(async () =>
+        {
+          try
+          {
+            while (lifetime.IsAlive)
+            {
+              try
+              {
+                Log.Verbose($"{Id} : accepting async, port: {Port}");
+                var s = await serverSocket.AcceptAsync(lifetime);
+                if (!HandleAccept(s)) break;
+              }
+              catch (Exception e)
+              {
+                HandleException(e);
+              }
+            }
+          }
+          catch (Exception e)
+          {
+            if (!e.IsOperationCanceled())
+              Log.Error(e);
+          }
+
+          Log.Verbose("{0}: terminated.", Id);
+        }, lifetime);
+        return task.Wait;
+#else
         var thread = new Thread(() =>
         {
           Log.Catch(() =>
@@ -670,50 +766,21 @@ namespace JetBrains.Rd.Impl
               {
                 Log.Verbose("{0} : accepting, port: {1}", Id, Port);
                 var s = serverSocket.Accept();
-                lock (Lock)
-                {
-                  if (!lifetime.IsAlive)
-                  {
-                    Log.Verbose("{0} : connected, but lifetime is already canceled, closing socket", Id);
-                    CloseSocket(s);
-                    return;
-                  }
-                  else
-                  {
-                    Log.Verbose("{0} : accepted", Id);
-                    if (!AcceptHandshake(s))
-                      continue;
-                    Socket = s;
-                    Log.Verbose("{0} : connected", Id);
-                  }
-                }
-
-                SocketProvider.Value = s;
-              }
-              catch (SocketException e)
-              {
-                var errcode = e.SocketErrorCode;
-                if (errcode == SocketError.TimedOut || errcode == SocketError.WouldBlock) continue; //expected, Linux
-
-                Log.Verbose("{0}: SocketException with message {1}", Id, e.Message);
-              }
-              catch (ObjectDisposedException e)
-              {
-                Log.Verbose("{0}: ObjectDisposedException with message {1}", Id, e.Message);
+                if (!HandleAccept(s)) break;
               }
               catch (Exception e)
               {
-                Log.Error(e, Id);
+                HandleException(e);
               }
             }
           });
 
           Log.Verbose("{0}: terminated.", Id);
-        }) {Name = Id + "-Receiver", IsBackground = true};
+        }) { Name = Id + "-Receiver", IsBackground = true };
 
         thread.Start();
-
-        AddTerminationActions(thread);
+        return thread.Join;
+#endif
       }
     }
 
@@ -762,7 +829,7 @@ namespace JetBrains.Rd.Impl
           ourStaticLog.Verbose("closing server socket");
           Base.CloseSocket(serverSocket);
         });
-        LocalPort = ((IPEndPoint) serverSocket.LocalEndPoint).Port;
+        LocalPort = ((IPEndPoint) serverSocket.LocalEndPoint!).Port;
 
         void Rec()
         {
