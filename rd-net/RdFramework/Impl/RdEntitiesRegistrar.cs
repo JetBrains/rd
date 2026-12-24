@@ -1,4 +1,5 @@
 ﻿using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using JetBrains.Diagnostics;
 using JetBrains.Lifetimes;
 using JetBrains.Rd.Base;
@@ -17,7 +18,7 @@ public class RdEntitiesRegistrar
     myMap.BlockingAddUnique(lifetime, myMap, rdId, dynamic);
   }
 
-  public bool TryGetEntity(RdId rdId, out IRdDynamic entity)
+  public bool TryGetEntity(RdId rdId, [MaybeNullWhen(false)] out IRdDynamic entity)
   {
     lock (myMap)
     {

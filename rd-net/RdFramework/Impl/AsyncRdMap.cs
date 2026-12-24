@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using JetBrains.Annotations;
 using JetBrains.Collections.Viewable;
 using JetBrains.Diagnostics;
@@ -112,7 +113,12 @@ public class AsyncRdMap<K, V> : IRdBindable, IAsyncSource<MapEvent<K, V>>, IDict
       return myMap.Remove(key);
   }
 
-  public bool TryGetValue(K key, out V value)
+  public bool TryGetValue(
+    K key,
+#if NET10_0_OR_GREATER
+    [MaybeNullWhen(false)]
+#endif
+    out V value)
   {
     return myMap.TryGetValue(key, out value);
   }

@@ -1,9 +1,11 @@
 ﻿using System;
 using System.Runtime.Serialization;
-using System.Security.Permissions;
 using JetBrains.Annotations;
 using JetBrains.Diagnostics;
 using JetBrains.Serialization;
+#if !NET10_0_OR_GREATER
+using System.Security.Permissions;
+#endif
 
 namespace JetBrains.Rd.Tasks
 {
@@ -11,9 +13,9 @@ namespace JetBrains.Rd.Tasks
   [Serializable]
   public class RdFault : Exception
   {
-    public string ReasonTypeFqn { get; private set; }
-    public string ReasonText { get; private set; }
-    public string ReasonMessage { get; private set; }
+    public string? ReasonTypeFqn { get; private set; }
+    public string? ReasonText { get; private set; }
+    public string? ReasonMessage { get; private set; }
 
     public RdFault(Exception inner) : base(inner.Message, inner)
     {
@@ -29,7 +31,11 @@ namespace JetBrains.Rd.Tasks
       }
     }
 
+#if !NET10_0_OR_GREATER
     [SecurityPermission(SecurityAction.Demand, SerializationFormatter = true)]
+#else
+    [Obsolete]
+#endif
     protected RdFault(SerializationInfo info, StreamingContext context) : base(info, context)
     {
       ReasonTypeFqn = info.GetString(nameof(ReasonTypeFqn));
@@ -37,7 +43,11 @@ namespace JetBrains.Rd.Tasks
       ReasonMessage = info.GetString(nameof(ReasonMessage));
     }
 
+#if !NET10_0_OR_GREATER
     [SecurityPermission(SecurityAction.Demand, SerializationFormatter = true)]
+#else
+    [Obsolete]
+#endif
     public override void GetObjectData(SerializationInfo info, StreamingContext context)
     {
       info.AddValue(nameof(ReasonTypeFqn), ReasonTypeFqn);

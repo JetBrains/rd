@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
@@ -60,7 +59,7 @@ namespace JetBrains.Rd.Impl
                 if (!cookie.Succeed)
                   return;
                 
-                value.WithId(proto.Identities.Mix(RdId, contextValue.ToString()));
+                value.WithId(proto.Identities.Mix(RdId, contextValue.ToString()!));
                 value.PreBind(contextValueLifetime, this, $"[{contextValue.ToString()}]");  
               }
 

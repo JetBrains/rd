@@ -8,7 +8,6 @@ using JetBrains.Lifetimes;
 using JetBrains.Rd.Impl;
 using JetBrains.Rd.Util;
 using JetBrains.Serialization;
-using JetBrains.Util;
 
 namespace JetBrains.Rd.Base
 {
@@ -367,7 +366,7 @@ namespace JetBrains.Rd.Base
           break;
         }
         default:
-          printer.Print(me.ToString());
+          printer.Print(me.ToString()!);
           break;
       }
     }
